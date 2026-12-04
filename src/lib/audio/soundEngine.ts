@@ -27,14 +27,18 @@ export const POP_TRACKS: PopTrack[] = [
   },
 ];
 
+const SEGMENT_DURATION_MS = 20_000;
+const SEGMENT_DURATION_SEC = 20;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private musicPlaying = false;
   private musicPinned = false;
+  private isHovering = false;
   private currentTrackIndex = 0;
   private audioEl: HTMLAudioElement | null = null;
-  private phraseTimerId: number | null = null;
+  private segmentTimerId: number | null = null;
 
   private muteListeners = new Set<(muted: boolean) => void>();
   private musicListeners = new Set<(playing: boolean) => void>();
@@ -74,13 +78,79 @@ class SoundEngine {
     const track = POP_TRACKS[this.currentTrackIndex];
     if (!this.audioEl) {
       this.audioEl = new Audio(track.url);
-      this.audioEl.loop = true;
+      this.audioEl.loop = false;
       this.audioEl.volume = 0.65;
-      this.audioEl.preload = "none";
+      this.audioEl.preload = "metadata";
+      this.audioEl.addEventListener("ended", () => {
+        this.handleSegmentComplete();
+      });
     } else if (!this.audioEl.src.endsWith(track.url)) {
       this.audioEl.src = track.url;
     }
     return this.audioEl;
+  }
+
+  private clearSegmentTimer(): void {
+    if (this.segmentTimerId !== null) {
+      window.clearTimeout(this.segmentTimerId);
+      this.segmentTimerId = null;
+    }
+  }
+
+  private seekRandomAndPlay(audio: HTMLAudioElement, pinned: boolean): void {
+    const startFromRandom = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        const maxStart = Math.max(0, audio.duration - SEGMENT_DURATION_SEC);
+        audio.currentTime = Math.random() * maxStart;
+      } else {
+        audio.currentTime = 0;
+      }
+
+      this.clearSegmentTimer();
+      this.segmentTimerId = window.setTimeout(() => {
+        this.handleSegmentComplete();
+      }, SEGMENT_DURATION_MS);
+
+      void audio.play().catch(() => {
+        if (!pinned) {
+          this.clearSegmentTimer();
+          this.musicPlaying = false;
+          this.notifyMusic();
+        }
+      });
+    };
+
+    if (audio.readyState >= 1 && Number.isFinite(audio.duration) && audio.duration > 0) {
+      startFromRandom();
+    } else {
+      const onMeta = () => {
+        audio.removeEventListener("loadedmetadata", onMeta);
+        startFromRandom();
+      };
+      audio.addEventListener("loadedmetadata", onMeta);
+      audio.load();
+    }
+  }
+
+  private handleSegmentComplete(): void {
+    this.clearSegmentTimer();
+    if (!this.musicPlaying || this.muted) return;
+
+    if (this.musicPinned || this.isHovering) {
+      // Automatically move to the next track and play its random 20s
+      this.currentTrackIndex = (this.currentTrackIndex + 1) % POP_TRACKS.length;
+      this.notifyTrack();
+      const audio = this.ensureAudioEl();
+      if (audio) {
+        audio.pause();
+        this.seekRandomAndPlay(audio, this.musicPinned);
+      }
+    } else {
+      // Finite click/touch preview finished: stop and queue next track for next interaction
+      this.currentTrackIndex = (this.currentTrackIndex + 1) % POP_TRACKS.length;
+      this.notifyTrack();
+      this.stopMusic(true);
+    }
   }
 
   public getCurrentTrack(): PopTrack {
@@ -148,6 +218,7 @@ class SoundEngine {
 
   public nextTrack(): PopTrack {
     const wasPlaying = this.musicPlaying;
+    this.clearSegmentTimer();
     this.currentTrackIndex = (this.currentTrackIndex + 1) % POP_TRACKS.length;
     const track = this.getCurrentTrack();
     this.notifyTrack();
@@ -155,17 +226,16 @@ class SoundEngine {
     if (this.audioEl) {
       this.audioEl.pause();
       this.audioEl.src = track.url;
-      this.audioEl.currentTime = 0;
       if (wasPlaying && !this.muted) {
-        void this.audioEl.play().catch(() => {});
+        this.seekRandomAndPlay(this.audioEl, this.musicPinned);
       }
     }
     return track;
   }
 
   /**
-   * Switches to the next track in the playlist and plays a 5-second preview
-   * (or continues playing if pinned by the navbar/section play button).
+   * Switches to the next track in the playlist and plays a random 20s segment
+   * (continuing to the next track if pinned by the navbar/section play button).
    */
   public playAnotherTrack(): PopTrack {
     const track = this.nextTrack();
@@ -173,7 +243,7 @@ class SoundEngine {
       if (this.musicPinned) {
         const audio = this.ensureAudioEl();
         if (audio) {
-          void audio.play().catch(() => {});
+          this.seekRandomAndPlay(audio, true);
         }
       } else {
         this.playMusicPhrase(0);
@@ -183,18 +253,13 @@ class SoundEngine {
   }
 
   /**
-   * Starts playing the selected pop track.
-   * @param pinned If true (e.g. Navbar button), stays playing until paused.
+   * Starts playing a random 20s segment of the selected pop track,
+   * automatically advancing to the next track when 20s completes.
    */
   public startMusic(pinned = true): void {
     if (this.muted) return;
     const audio = this.ensureAudioEl();
     if (!audio) return;
-
-    if (this.phraseTimerId !== null) {
-      window.clearTimeout(this.phraseTimerId);
-      this.phraseTimerId = null;
-    }
 
     if (pinned) {
       this.musicPinned = true;
@@ -205,23 +270,13 @@ class SoundEngine {
       this.notifyMusic();
     }
 
-    void audio.play().catch(() => {
-      // Browser autoplay policy may block playback on pure hover before first user gesture
-      if (!pinned) {
-        this.musicPlaying = false;
-        this.notifyMusic();
-      }
-    });
+    this.seekRandomAndPlay(audio, pinned);
   }
 
   public stopMusic(force = false): void {
     if (!force && this.musicPinned) return;
     this.musicPinned = false;
-
-    if (this.phraseTimerId !== null) {
-      window.clearTimeout(this.phraseTimerId);
-      this.phraseTimerId = null;
-    }
+    this.clearSegmentTimer();
 
     if (this.audioEl && !this.audioEl.paused) {
       this.audioEl.pause();
@@ -246,20 +301,22 @@ class SoundEngine {
   }
 
   public startHoverMusic(): void {
+    this.isHovering = true;
     if (!this.musicPinned && !this.muted) {
       this.startMusic(false);
     }
   }
 
   public stopHoverMusic(): void {
+    this.isHovering = false;
     if (!this.musicPinned) {
       this.stopMusic(false);
     }
   }
 
   /**
-   * Plays a finite ~5s pop music preview on image click/touch
-   * so it does not play continuously on its own.
+   * Plays a random 20s pop music segment on image click/touch
+   * without looping continuously on its own.
    */
   public playMusicPhrase(pan = 0): void {
     if (this.muted) return;
@@ -268,22 +325,10 @@ class SoundEngine {
     const audio = this.ensureAudioEl();
     if (!audio) return;
 
-    if (this.phraseTimerId !== null) {
-      window.clearTimeout(this.phraseTimerId);
-      this.phraseTimerId = null;
-    }
-
     if (!this.musicPinned) {
       this.musicPlaying = true;
       this.notifyMusic();
-      void audio.play().catch(() => {});
-
-      this.phraseTimerId = window.setTimeout(() => {
-        this.phraseTimerId = null;
-        if (!this.musicPinned) {
-          this.stopMusic(false);
-        }
-      }, 5000);
+      this.seekRandomAndPlay(audio, false);
     }
   }
 
