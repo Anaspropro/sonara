@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+@theme {
+  --color-void: #08090d;
+  --color-surface: #11151d;
+  --color-elevated: #1a202b;
+  --color-steel: #222b38;
+  --color-electric: #477dff;
+  --color-electric-hover: #5c8dff;
+  --color-text: #f4f6fa;
+  --color-muted: #929aa8;
+  --color-border: #252b36;
+
+  --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    background-color: #08090d;
+    color: #f4f6fa;
+    color-scheme: dark;
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    background-color: #08090d;
+    color: #f4f6fa;
+    font-family: var(--font-sans);
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :where(a:any-link, button, summary, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid #477dff;
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+
+  @media (forced-colors: active) {
+    :where(a:any-link, button, summary, input, textarea, select, [tabindex]):focus-visible {
+      outline: 2px solid Highlight;
+    }
+  }
+}
+
+/* Accessible visually-hidden utility (opts out on :focus-within/:active for skip links) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Native modal dialog scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(4, 5, 9, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+/* Below-the-fold rendering containment */
+.section-auto-vis {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 720px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
